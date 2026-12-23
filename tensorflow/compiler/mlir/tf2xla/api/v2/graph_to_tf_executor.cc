@@ -2685,16 +2685,39 @@ absl::StatusOr<mlir::FunctionType>
 GraphDefImporter::GetArgsRetsAndTypesFromFunctionGraph(
     mlir::MLIRContext* context, absl::InlinedVector<OutputTensor, 4>* arg_nodes,
     absl::InlinedVector<OutputTensor, 4>* ret_nodes) {
+  // _Arg/_Retval indices must be dense in [0, N), where N is the number of
+  // _Arg/_Retval nodes. Size each vector to N up front and validate every index
+  // against it before use, which avoids out of bounds accesses for negative
+  // indices and huge allocations or overflows for large ones.
+  int64_t num_args = 0;
+  int64_t num_rets = 0;
+  for (auto* node : GetOrderedNodes()) {
+    if (node->IsArg())
+      ++num_args;
+    else if (node->IsRetval())
+      ++num_rets;
+  }
+  arg_nodes->resize(num_args);
+  ret_nodes->resize(num_rets);
+
   auto add_node = [](Node* node, absl::InlinedVector<OutputTensor, 4>* nodes) {
     auto* attr = node->attrs().Find("index");
     if (!attr)
       return absl::InvalidArgumentError(
           absl::StrCat(node->type_string(), " node '", node->name(),
                        "' is missing attribute 'index'"));
+    if (attr->value_case() != AttrValue::kI)
+      return absl::InvalidArgumentError(
+          absl::StrCat(node->type_string(), " node '", node->name(),
+                       "' has non-integer attribute 'index'"));
 
-    auto index = attr->i();
-    const int num_nodes = nodes->size();
-    if (num_nodes < index + 1) nodes->resize(index + 1);
+    const int64_t index = attr->i();
+    const int64_t num_nodes = nodes->size();
+    if (index < 0 || index >= num_nodes)
+      return absl::InvalidArgumentError(
+          absl::StrCat(node->type_string(), " node '", node->name(),
+                       "' has invalid attribute 'index' ", index,
+                       ", expected in [0, ", num_nodes, ")"));
 
     if ((*nodes)[index].node != nullptr)
       return absl::InvalidArgumentError(absl::StrCat(

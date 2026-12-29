@@ -28,6 +28,7 @@ limitations under the License.
 #include "absl/strings/match.h"
 #include "tensorflow/compiler/jit/defs.h"
 #include "tensorflow/compiler/jit/pjrt_device_context.h"
+#include "tensorflow/compiler/jit/scoped_compute_stream_execution.h"
 #include "tensorflow/compiler/jit/xla_compile_on_demand_op.h"
 #include "tensorflow/compiler/jit/xla_compile_util.h"
 #include "tensorflow/compiler/jit/xla_device_context.h"
@@ -248,6 +249,10 @@ XlaDevice::XlaDevice(const SessionOptions& session_options,
 XlaDevice::~XlaDevice() {
   VLOG(1) << "Destroying XLA device " << jit_device_name_ << " " << this;
   mutex_lock lock(mu_);
+  // A global compute stream is shared with other XlaDevices and stays alive.
+  if (!use_global_compute_stream_) {
+    UnregisterComputeStream(stream_.get());
+  }
   for (const auto& iter : device_contexts_) {
     iter->Unref();
   }
@@ -340,6 +345,7 @@ XlaDevice::GetDeviceContextLocked() {
 
   // Ensure all our streams are valid, borrowing new streams if necessary.
   bool need_new_device_context = device_contexts_.empty();
+  const se::Stream* old_stream = stream_.get();
   if (use_global_compute_stream_) {
     mutex_lock lock(global_mu_);
     if (global_compute_streams_->size() <= device_ordinal_) {
@@ -362,6 +368,10 @@ XlaDevice::GetDeviceContextLocked() {
   } else {
     TF_RETURN_IF_ERROR(EnsureStreamOkLocked(backend, "stream", &stream_,
                                             &need_new_device_context));
+  }
+  if (device_type() == DEVICE_XLA_GPU && stream_.get() != old_stream) {
+    UnregisterComputeStream(old_stream);
+    RegisterComputeStream(stream_.get());
   }
 
   std::shared_ptr<se::Stream> host_to_device_stream;

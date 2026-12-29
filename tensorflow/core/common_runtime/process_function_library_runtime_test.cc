@@ -1445,6 +1445,42 @@ TEST_F(ProcessFunctionLibraryRuntimeTest, PartitionedGraphRequiresAsync) {
   EXPECT_GT(async_recv_only.Get(), 0);
 }
 
+TEST_F(ProcessFunctionLibraryRuntimeTest, IsLocalSendRecvFree) {
+  Init({test::function::XTimesTwo()});
+
+  EXPECT_FALSE(
+      proc_flr_->IsLocalSendRecvFree(device0_->name(), kInvalidHandle));
+
+  // Single local sync-safe partition on CPU:0.
+  FunctionLibraryRuntime::InstantiateOptions local_opts =
+      MakeOptions("CPU:0", {"CPU:0"}, {"CPU:0"});
+  local_opts.allow_small_function_optimizations = true;
+  FunctionLibraryRuntime::Handle local_handle;
+  TF_ASSERT_OK(
+      Instantiate("XTimesTwo", {{"T", DT_FLOAT}}, local_opts, &local_handle));
+  EXPECT_TRUE(proc_flr_->IsLocalSendRecvFree(device0_->name(), local_handle));
+  EXPECT_FALSE(proc_flr_->IsLocalSendRecvFree(device1_->name(), local_handle));
+
+  // Multi-partition graph spanning CPU:0 and CPU:1.
+  FunctionLibraryRuntime::InstantiateOptions multi_opts =
+      MakeOptions("CPU:0", {"CPU:0"}, {"CPU:1"});
+  multi_opts.allow_small_function_optimizations = true;
+  FunctionLibraryRuntime::Handle multi_handle;
+  TF_ASSERT_OK(
+      Instantiate("XTimesTwo", {{"T", DT_FLOAT}}, multi_opts, &multi_handle));
+  EXPECT_FALSE(proc_flr_->IsLocalSendRecvFree(device0_->name(), multi_handle));
+
+  // Without small-function optimizations, async_attributes is not summarized.
+  // Use a distinct T attr because Canonicalize ignores that option.
+  FunctionLibraryRuntime::InstantiateOptions no_opt =
+      MakeOptions("CPU:0", {"CPU:0"}, {"CPU:0"});
+  no_opt.allow_small_function_optimizations = false;
+  FunctionLibraryRuntime::Handle no_opt_handle;
+  TF_ASSERT_OK(
+      Instantiate("XTimesTwo", {{"T", DT_DOUBLE}}, no_opt, &no_opt_handle));
+  EXPECT_FALSE(proc_flr_->IsLocalSendRecvFree(device0_->name(), no_opt_handle));
+}
+
 TEST_F(ProcessFunctionLibraryRuntimeTest, RecordAotSavingTimeAndHitCount) {
   FunctionLibraryRuntime::InstantiateOptions opts =
       MakeOptions("CPU:0", {}, {});

@@ -369,6 +369,18 @@ class KernelAndDeviceFunc : public KernelAndDevice {
   int num_outputs() const override { return output_dtypes_.size(); }
   const std::string& name() const override { return name_; };
 
+  // Requires Init() to have succeeded.
+  bool IsLocalSendRecvFree() const {
+    return device_ != nullptr &&
+           pflr_->IsLocalSendRecvFree(device_->name(), handle_);
+  }
+
+  // Must be called before the kernel is cached or run, as PrepareForRun reads
+  // `rendezvous_factory_` without synchronization.
+  void SetRendezvousFactory(Rendezvous::Factory rendezvous_factory) {
+    rendezvous_factory_ = std::move(rendezvous_factory);
+  }
+
  private:
   std::shared_ptr<FunctionLibraryRuntime::Options> PrepareForRun(
       ScopedStepContainer* step_container, std::vector<EagerKernelRet>* outputs,
